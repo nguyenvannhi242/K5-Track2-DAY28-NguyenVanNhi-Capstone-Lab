@@ -897,6 +897,168 @@ def verify_cp5() -> None:
     print(f"[verify] CP5 PASSED! Evidence saved to {out_file}")
 
 
+def verify_cp6() -> None:
+    import base64
+    import time
+    import uuid
+
+    env = load_env(ROOT / ".env")
+    lines: list[str] = [
+        f"=== CP6 OBSERVABILITY VERIFICATION ({datetime.datetime.now().isoformat(timespec='seconds')}) ===",
+        "",
+    ]
+
+    # 1. Prometheus 10/10 targets UP
+    up_targets: list[str] = []
+    down_targets: list[str] = []
+    for _ in range(18):
+        st, body = http_call("http://127.0.0.1:28106/api/v1/targets")
+        if st == 200:
+            active = json.loads(body)["data"]["activeTargets"]
+            up_targets = sorted(t["labels"]["job"] for t in active if t["health"] == "up")
+            down_targets = sorted(t["labels"]["job"] for t in active if t["health"] != "up")
+            if len(up_targets) >= 10 and not down_targets:
+                break
+        time.sleep(3)
+    assert len(up_targets) == 10 and not down_targets, f"Expected 10/10 targets UP; up={up_targets}, down={down_targets}"
+    lines.append(f"[1] Prometheus targets PASSED ({len(up_targets)}/10 UP): {up_targets}")
+
+    # 2. SLO rules loaded
+    st_r, body_r = http_call("http://127.0.0.1:28106/api/v1/rules")
+    assert st_r == 200
+    groups = json.loads(body_r)["data"]["groups"]
+    rule_names = sorted(r["name"] for g in groups for r in g.get("rules", []))
+    for req_rule in ("AgentAvailabilityLow", "AgentLatencyHigh", "PipelineStalled", "PipelineErrors", "ScrapeDown"):
+        assert req_rule in rule_names, f"Missing SLO alert rule {req_rule} in {rule_names}"
+    lines.append(f"[2] Prometheus SLO rules loaded PASSED ({len(rule_names)} rules): {rule_names}")
+
+    # 3. Alert transition test: stop pipeline -> ScrapeDown triggers -> restart pipeline -> clears
+    subprocess.run(["docker", "stop", "vin-day28-pipeline"], check=True, capture_output=True)
+    fired_state = ""
+    try:
+        for _ in range(25):
+            st_a, body_a = http_call("http://127.0.0.1:28106/api/v1/alerts")
+            if st_a == 200:
+                alerts = json.loads(body_a)["data"]["alerts"]
+                for a in alerts:
+                    if a.get("labels", {}).get("alertname") == "ScrapeDown" and a.get("labels", {}).get("job") == "pipeline":
+                        fired_state = a.get("state", "")
+                        if fired_state in ("pending", "firing"):
+                            break
+            if fired_state == "firing":
+                break
+            time.sleep(3)
+        assert fired_state in ("pending", "firing"), f"ScrapeDown did not trigger for stopped pipeline! state={fired_state!r}"
+    finally:
+        subprocess.run(["docker", "start", "vin-day28-pipeline"], check=True, capture_output=True)
+
+    # Wait for ScrapeDown to clear and pipeline target to return UP
+    cleared = False
+    for _ in range(25):
+        st_a, body_a = http_call("http://127.0.0.1:28106/api/v1/alerts")
+        if st_a == 200:
+            alerts = json.loads(body_a)["data"]["alerts"]
+            still = [
+                a for a in alerts
+                if a.get("labels", {}).get("alertname") == "ScrapeDown" and a.get("labels", {}).get("job") == "pipeline"
+            ]
+            if not still:
+                cleared = True
+                break
+        time.sleep(3)
+    assert cleared, "ScrapeDown did not clear after restarting pipeline"
+    lines.append(f"[3] Alert drill PASSED: stopped pipeline -> ScrapeDown={fired_state} -> started pipeline -> cleared=True")
+
+    # 4. Grafana dashboard >= 12 panels + real data in Prometheus
+    g_auth = base64.b64encode(f"{env.get('GRAFANA_ADMIN_USER', 'admin')}:{env['GRAFANA_ADMIN_PASSWORD']}".encode()).decode()
+    g_hdrs = {"Authorization": f"Basic {g_auth}"}
+    st_g, body_g = http_call("http://127.0.0.1:28105/api/dashboards/uid/vin-day28-overview", headers=g_hdrs)
+    assert st_g == 200, f"Grafana dashboard not provisioned: {st_g} {body_g}"
+    dash = json.loads(body_g)["dashboard"]
+    panels = dash.get("panels", [])
+    assert len(panels) >= 12, f"Expected >= 12 Grafana panels, got {len(panels)}"
+
+    # Execute each panel's primary PromQL query against Prometheus to verify live series data
+    panels_with_data = 0
+    for p in panels:
+        targets = p.get("targets") or []
+        if not targets:
+            continue
+        expr = targets[0].get("expr", "")
+        st_q, body_q = http_call(
+            f"http://127.0.0.1:28106/api/v1/query?query={urllib.request.quote(expr, safe='')}"
+        )
+        if st_q == 200 and json.loads(body_q).get("data", {}).get("result"):
+            panels_with_data += 1
+    assert panels_with_data >= 12, f"Expected >= 12 Grafana panels with live data, got {panels_with_data}/{len(panels)}"
+    lines.append(f"[4] Grafana dashboard PASSED: uid={dash['uid']}, total_panels={len(panels)}, panels_with_live_data={panels_with_data}")
+
+    # 5. Langfuse trace verification (agent-chat with TOOL span + LiteLLM OTel trace)
+    st_l, body_l = http_call(
+        "http://127.0.0.1:28101/auth/login",
+        method="POST",
+        body={"username": "analyst", "password": env["ANALYST_PASSWORD"]},
+    )
+    assert st_l == 200
+    tok = json.loads(body_l)["access_token"]
+    tid = f"cp6trace-{uuid.uuid4().hex[:8]}"
+    st_c, body_c = http_call(
+        "http://127.0.0.1:28101/chat",
+        method="POST",
+        headers={"Authorization": f"Bearer {tok}"},
+        body={"thread_id": tid, "message": "Cho tôi biết hạn mức tín dụng và vùng của khách hàng C-1001."},
+        timeout=60,
+    )
+    assert st_c == 200, f"CP6 trace chat failed: {st_c} {body_c}"
+
+    lf_auth = base64.b64encode(
+        f"{env['LANGFUSE_INIT_PROJECT_PUBLIC_KEY']}:{env['LANGFUSE_INIT_PROJECT_SECRET_KEY']}".encode()
+    ).decode()
+    lf_hdrs = {"Authorization": f"Basic {lf_auth}"}
+    session_id = f"analyst:{tid}"
+
+    found_trace = None
+    for _ in range(15):
+        st_t, body_t = http_call(
+            f"http://127.0.0.1:28109/api/public/traces?sessionId={urllib.request.quote(session_id, safe='')}&limit=5",
+            headers=lf_hdrs,
+        )
+        if st_t == 200:
+            data = json.loads(body_t).get("data") or []
+            if data:
+                found_trace = data[0]
+                break
+        time.sleep(2)
+    assert found_trace is not None, f"No Langfuse trace found for sessionId={session_id}"
+
+    # Inspect observations (spans) on the trace
+    obs_names: list[str] = []
+    for _ in range(10):
+        st_o, body_o = http_call(
+            f"http://127.0.0.1:28109/api/public/observations?traceId={found_trace['id']}&limit=20",
+            headers=lf_hdrs,
+        )
+        if st_o == 200:
+            obs_names = sorted(o.get("name", "") for o in (json.loads(body_o).get("data") or []))
+            if any(n.startswith("TOOL:") for n in obs_names):
+                break
+        time.sleep(2)
+    assert any(n.startswith("TOOL:") for n in obs_names), f"No TOOL:* span found on trace {found_trace['id']}: {obs_names}"
+
+    # Check recent traces overall (including LiteLLM OTel traces)
+    st_all, body_all = http_call("http://127.0.0.1:28109/api/public/traces?limit=15", headers=lf_hdrs)
+    all_trace_names = sorted({t.get("name", "") for t in (json.loads(body_all).get("data") or [])}) if st_all == 200 else []
+    lines.append(
+        f"[5] Langfuse tracing PASSED: trace_id={found_trace['id']}, name={found_trace.get('name')}, "
+        f"sessionId={session_id}, observations={obs_names}, recent_trace_names={all_trace_names}"
+    )
+
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    out_file = EVIDENCE_DIR / "cp6-observability.txt"
+    out_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[verify] CP6 PASSED! Evidence saved to {out_file}")
+
+
 def main() -> int:
     target = sys.argv[1].lower() if len(sys.argv) > 1 else "cp1"
     if target == "cp1":
@@ -909,6 +1071,8 @@ def main() -> int:
         verify_cp4()
     elif target == "cp5":
         verify_cp5()
+    elif target == "cp6":
+        verify_cp6()
     else:
         print(f"Unknown checkpoint: {target}", file=sys.stderr)
         return 1

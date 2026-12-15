@@ -1,0 +1,147 @@
+{
+  "uid": "vin-day28-overview",
+  "title": "Capstone Day 28 · Trợ lý Dữ liệu Nội bộ (SLO & Platform)",
+  "tags": ["day28", "slo", "agent", "lakehouse"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Targets UP (expect 10/10)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "targets": [{ "expr": "count(up == 1)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 10 }] } } }
+    },
+    {
+      "id": 2,
+      "title": "Targets DOWN",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "targets": [{ "expr": "count(up == 0) or vector(0)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } }
+    },
+    {
+      "id": 3,
+      "title": "Published Gold Version",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "targets": [{ "expr": "day28_pipeline_gold_version", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "title": "Agent Availability (1h SLO >= 99%)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "targets": [{ "expr": "day28:agent_availability_1h * 100", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "decimals": 2 } }
+    },
+    {
+      "id": 5,
+      "title": "LLM Cumulative Spend (USD)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "targets": [{ "expr": "sum(litellm_spend_metric) or vector(0)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 5 } }
+    },
+    {
+      "id": 6,
+      "title": "Bronze Heartbeat (15m OK runs)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "targets": [{ "expr": "day28:pipeline_bronze_ok_15m", "refId": "A" }]
+    },
+    {
+      "id": 7,
+      "title": "Latency p95: Agent Chat vs LiteLLM (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        { "expr": "day28:agent_latency_p95_5m", "legendFormat": "Agent p95 (5m)", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(litellm_request_total_latency_metric_bucket[5m])))", "legendFormat": "LiteLLM p95 (5m)", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 8,
+      "title": "LLM Tokens In / Out",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        { "expr": "sum by (model) (litellm_input_tokens_metric)", "legendFormat": "Input ({{model}})", "refId": "A" },
+        { "expr": "sum by (model) (litellm_output_tokens_metric)", "legendFormat": "Output ({{model}})", "refId": "B" }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Agent Tool Calls by Tool Name",
+      "type": "bargauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 11 },
+      "targets": [{ "expr": "sum by (tool) (day28_agent_tool_calls_total)", "legendFormat": "{{tool}}", "refId": "A" }]
+    },
+    {
+      "id": 10,
+      "title": "Denied Tool Calls by Tool & Role (RBAC)",
+      "type": "bargauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 11 },
+      "targets": [{ "expr": "sum by (tool, role) (day28_agent_tool_denied_total)", "legendFormat": "{{role}}:{{tool}}", "refId": "A" }]
+    },
+    {
+      "id": 11,
+      "title": "Pipeline Steps by Step & Outcome",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 18 },
+      "targets": [{ "expr": "sum by (step, outcome) (day28_pipeline_steps_total)", "legendFormat": "{{step}} ({{outcome}})", "refId": "A" }]
+    },
+    {
+      "id": 12,
+      "title": "CDC Delay (seconds)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 18 },
+      "targets": [{ "expr": "day28_pipeline_cdc_delay_seconds", "legendFormat": "CDC delay (s)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 13,
+      "title": "Sandbox Python Executions by Outcome",
+      "type": "bargauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 25 },
+      "targets": [{ "expr": "sum by (outcome) (day28_sandbox_runs_total)", "legendFormat": "{{outcome}}", "refId": "A" }]
+    },
+    {
+      "id": 14,
+      "title": "A2A Research Tasks & Chat Outcomes",
+      "type": "bargauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 25 },
+      "targets": [
+        { "expr": "sum by (outcome) (day28_a2a_tasks_total)", "legendFormat": "a2a:{{outcome}}", "refId": "A" },
+        { "expr": "sum by (outcome) (day28_agent_chats_total)", "legendFormat": "chat:{{outcome}}", "refId": "B" }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Target Up/Down Status Table",
+      "type": "table",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 25 },
+      "targets": [{ "expr": "up", "format": "table", "instant": true, "refId": "A" }]
+    }
+  ]
+}
