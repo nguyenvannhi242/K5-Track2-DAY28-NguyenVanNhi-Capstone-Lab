@@ -1,0 +1,38 @@
+model_list:
+  - model_name: llm
+    litellm_params:
+      model: os.environ/LLM_MODEL
+      api_key: os.environ/LLM_API_KEY
+    model_info:
+      id: llm-primary
+      input_cost_per_token: 0.00000028
+      output_cost_per_token: 0.00000042
+      max_input_tokens: 65536
+      max_output_tokens: 8192
+      supports_function_calling: true
+
+  - model_name: embed
+    litellm_params:
+      model: openai/embed
+      api_base: http://vllm-embedding:8000/v1
+      api_key: local-embed-key
+    model_info:
+      id: embed-local
+      mode: embedding
+      input_cost_per_token: 0.0
+      output_cost_per_token: 0.0
+      output_vector_size: 384
+
+litellm_settings:
+  callbacks: ["prometheus"]
+  success_callback: ["prometheus"]
+  failure_callback: ["prometheus"]
+  require_auth_for_metrics_endpoint: false
+  drop_params: true
+  request_timeout: 120
+  num_retries: 1
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  store_model_in_db: false
