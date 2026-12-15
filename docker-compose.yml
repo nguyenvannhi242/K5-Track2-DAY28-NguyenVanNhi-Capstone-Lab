@@ -266,3 +266,129 @@ services:
     networks:
       - core-net
     mem_limit: 256m
+
+  pipeline:
+    build:
+      context: ./services/pipeline
+      dockerfile: Dockerfile
+    image: vin-day28-pipeline:1.0.0
+    container_name: vin-day28-pipeline
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    environment:
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      LAKE_BUCKET: lake
+      INGEST_DATABASE_URL: postgresql://ingest:${INGEST_DB_PASSWORD}@postgres:5432/capstone
+      LITELLM_URL: http://litellm:4000
+      LITELLM_PIPELINE_KEY: ${LITELLM_PIPELINE_KEY}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      CONTRACTS_PATH: /contracts/odcs-contracts.yaml
+      DOCS_JSON_PATH: /data/documents.json
+    ports:
+      - "127.0.0.1:28116:8000"
+    volumes:
+      - ./data/contracts:/contracts:ro
+      - ./data/generated:/data:ro
+    networks:
+      - core-net
+      - agents-net
+      - obs-net
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  airflow:
+    image: apache/airflow:2.11.1-python3.11
+    container_name: vin-day28-airflow
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      pipeline:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+      AIRFLOW__WEBSERVER__WORKERS: "1"
+      AIRFLOW__WEBSERVER__WEB_SERVER_WORKER_TIMEOUT: "120"
+      AIRFLOW__CORE__PARALLELISM: "4"
+      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "4"
+      AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:-admin}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    command:
+      - bash
+      - -c
+      - |
+        airflow db migrate &&
+        airflow users create --username "$$AIRFLOW_ADMIN_USER" --password "$$AIRFLOW_ADMIN_PASSWORD" --firstname Admin --lastname Day28 --role Admin --email admin@vin-day28.local || true &&
+        exec airflow webserver --port 8080
+    ports:
+      - "127.0.0.1:28102:8080"
+    volumes:
+      - ./services/airflow/dags:/opt/airflow/dags:ro
+    networks:
+      - core-net
+    mem_limit: 896m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 25
+      start_period: 40s
+
+  airflow-scheduler:
+    image: apache/airflow:2.11.1-python3.11
+    container_name: vin-day28-airflow-scheduler
+    restart: unless-stopped
+    depends_on:
+      airflow:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+      AIRFLOW__SCHEDULER__PARSING_PROCESSES: "1"
+      AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "30"
+      AIRFLOW__CORE__PARALLELISM: "4"
+      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "4"
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+    command: ["scheduler"]
+    volumes:
+      - ./services/airflow/dags:/opt/airflow/dags:ro
+    networks:
+      - core-net
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\" >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s

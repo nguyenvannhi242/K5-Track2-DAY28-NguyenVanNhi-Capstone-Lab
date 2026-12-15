@@ -128,6 +128,111 @@ def ensure_litellm_virtual_keys(env: dict[str, str]) -> None:
                 raise RuntimeError(f"Failed creating virtual key {alias}: {e.code} {body}")
 
 
+def _airflow_auth_header(env: dict[str, str]) -> dict[str, str]:
+    import base64
+    user = env.get("AIRFLOW_ADMIN_USER", "admin")
+    pwd = env["AIRFLOW_ADMIN_PASSWORD"]
+    tok = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+    return {"Authorization": f"Basic {tok}", "Content-Type": "application/json"}
+
+
+def _trigger_and_wait_dag(dag_id: str, env: dict[str, str], timeout: int = 180) -> str:
+    hdrs = _airflow_auth_header(env)
+    # Unpause DAG first (idempotent)
+    req_u = urllib.request.Request(
+        f"http://127.0.0.1:28102/api/v1/dags/{dag_id}",
+        data=json.dumps({"is_paused": False}).encode("utf-8"),
+        headers=hdrs,
+        method="PATCH",
+    )
+    try:
+        with urllib.request.urlopen(req_u, timeout=15):
+            pass
+    except Exception:
+        pass
+
+    req_t = urllib.request.Request(
+        f"http://127.0.0.1:28102/api/v1/dags/{dag_id}/dagRuns",
+        data=json.dumps({}).encode("utf-8"),
+        headers=hdrs,
+        method="POST",
+    )
+    with urllib.request.urlopen(req_t, timeout=15) as resp:
+        run_id = json.loads(resp.read().decode("utf-8"))["dag_run_id"]
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        req_s = urllib.request.Request(
+            f"http://127.0.0.1:28102/api/v1/dags/{dag_id}/dagRuns/{urllib.request.quote(run_id, safe='')}",
+            headers=hdrs,
+        )
+        with urllib.request.urlopen(req_s, timeout=15) as resp:
+            state = json.loads(resp.read().decode("utf-8")).get("state", "")
+            if state in ("success", "failed"):
+                return state
+        time.sleep(3)
+    raise RuntimeError(f"Timeout waiting for Airflow DAG {dag_id} run {run_id}")
+
+
+def _bootstrap_lakehouse_if_empty(env: dict[str, str]) -> None:
+    # Wait until both DAGs are parsed by Airflow scheduler
+    hdrs = _airflow_auth_header(env)
+    for dag_id in ("cdc_lakehouse", "documents_qdrant"):
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:28102/api/v1/dags/{dag_id}", headers=hdrs)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    if resp.status == 200:
+                        break
+            except Exception:
+                pass
+            time.sleep(3)
+        else:
+            raise RuntimeError(f"[ready] Airflow DAG {dag_id} not registered in time")
+
+    # Check if Gold manifest exists; if not, trigger cdc_lakehouse
+    p_hdrs = {"Authorization": f"Bearer {env['PIPELINE_TOKEN']}"}
+    need_cdc = False
+    try:
+        req = urllib.request.Request("http://127.0.0.1:28116/publication", headers=p_hdrs)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status != 200:
+                need_cdc = True
+    except Exception:
+        need_cdc = True
+
+    if need_cdc:
+        print("[ready] Triggering initial Airflow DAG cdc_lakehouse ...")
+        st = _trigger_and_wait_dag("cdc_lakehouse", env)
+        if st != "success":
+            raise RuntimeError(f"[ready] Initial cdc_lakehouse DAG finished with state={st}")
+        print("[ready] Initial Gold publication completed via Airflow.")
+    else:
+        print("[ready] Gold publication already exists.")
+
+    # Check if Qdrant docs collection has points; if not, trigger documents_qdrant
+    q_hdrs = {"api-key": env["QDRANT_API_KEY"]}
+    need_docs = False
+    try:
+        req = urllib.request.Request("http://127.0.0.1:28107/collections/docs", headers=q_hdrs)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            pts = json.loads(resp.read().decode("utf-8")).get("result", {}).get("points_count", 0)
+            if int(pts) == 0:
+                need_docs = True
+    except Exception:
+        need_docs = True
+
+    if need_docs:
+        print("[ready] Triggering initial Airflow DAG documents_qdrant ...")
+        st = _trigger_and_wait_dag("documents_qdrant", env)
+        if st != "success":
+            raise RuntimeError(f"[ready] Initial documents_qdrant DAG finished with state={st}")
+        print("[ready] Initial Qdrant `docs` embeddings populated via Airflow.")
+    else:
+        print("[ready] Qdrant `docs` collection already populated.")
+
+
 def running_containers() -> set[str]:
     proc = subprocess.run(
         ["docker", "ps", "--format", "{{.Names}}"],
@@ -181,6 +286,8 @@ def main() -> int:
         wait_http("pipeline", "http://127.0.0.1:28116/health", timeout=120)
     if "vin-day28-airflow" in active:
         wait_http("airflow", "http://127.0.0.1:28102/health", timeout=240)
+        # Ensure initial Gold publication and Qdrant docs are populated on fresh start
+        _bootstrap_lakehouse_if_empty(env)
     if "vin-day28-mcp-data" in active:
         wait_http("mcp-data", "http://127.0.0.1:28112/health")
     if "vin-day28-mcp-knowledge" in active:
