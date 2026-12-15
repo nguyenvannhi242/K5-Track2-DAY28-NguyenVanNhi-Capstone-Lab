@@ -612,6 +612,282 @@ def verify_cp3() -> None:
     print(f"[verify] CP3 PASSED! Evidence saved to {out_file}")
 
 
+def _issue_hs256_jwt(secret: str, sub: str, role: str, ttl: int = 300) -> str:
+    import base64
+    import hashlib
+    import hmac
+    import time
+
+    def b64u(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+    now = int(time.time())
+    header = b64u(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    payload = b64u(
+        json.dumps(
+            {"iss": "vin-day28", "sub": sub, "role": role, "iat": now, "exp": now + ttl},
+            separators=(",", ":"),
+        ).encode()
+    )
+    sig = b64u(hmac.new(secret.encode("utf-8"), f"{header}.{payload}".encode("ascii"), hashlib.sha256).digest())
+    return f"{header}.{payload}.{sig}"
+
+
+def verify_cp4() -> None:
+    import uuid
+
+    env = load_env(ROOT / ".env")
+    jwt_secret = env["JWT_SECRET"]
+    viewer_jwt = _issue_hs256_jwt(jwt_secret, "viewer", "viewer")
+    analyst_jwt = _issue_hs256_jwt(jwt_secret, "analyst", "analyst")
+
+    def mcp_rpc(url: str, headers: dict[str, str], method: str, params: dict | None = None) -> tuple[int, dict]:
+        hdrs = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            **headers,
+        }
+        st, body = http_call(
+            url,
+            method="POST",
+            headers=hdrs,
+            body={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+            timeout=60,
+        )
+        # Handle either plain JSON or SSE `data: {...}`
+        parsed: dict = {}
+        txt = body.strip()
+        if txt.startswith("{"):
+            parsed = json.loads(txt)
+        else:
+            for ln in txt.splitlines():
+                if ln.startswith("data:"):
+                    parsed = json.loads(ln[5:].strip())
+        return st, parsed
+
+    def extract_tool_json(rpc_resp: dict) -> tuple[bool, dict | str]:
+        res = rpc_resp.get("result") or {}
+        if "error" in rpc_resp:
+            return True, str(rpc_resp["error"])
+        is_err = bool(res.get("isError"))
+        if isinstance(res.get("structuredContent"), dict) and not is_err:
+            return False, res["structuredContent"]
+        texts = [c.get("text", "") for c in res.get("content", []) if c.get("type") == "text"]
+        joined = "\n".join(texts).strip()
+        if is_err:
+            return True, joined
+        try:
+            return False, json.loads(joined)
+        except Exception:
+            return False, joined
+
+    lines: list[str] = [
+        f"=== CP4 GATEWAY, MCP, A2A & RBAC VERIFICATION ({datetime.datetime.now().isoformat(timespec='seconds')}) ===",
+        "",
+    ]
+
+    # 1. LiteLLM /mcp tools/list lists all 8 MCP tools
+    litellm_mcp_hdrs = {
+        "Authorization": f"Bearer {env['LITELLM_AGENT_KEY']}",
+        "x-mcp-mcp_data-authorization": f"Bearer {analyst_jwt}",
+        "x-mcp-mcp_knowledge-authorization": f"Bearer {analyst_jwt}",
+        "x-mcp-mcp_actions-authorization": f"Bearer {analyst_jwt}",
+    }
+    st_list, list_resp = mcp_rpc("http://127.0.0.1:28108/mcp", litellm_mcp_hdrs, "tools/list")
+    assert st_list == 200, f"LiteLLM /mcp tools/list HTTP {st_list}: {list_resp}"
+    tool_names = sorted(t["name"] for t in (list_resp.get("result") or {}).get("tools", []))
+    expected_short = [
+        "describe_dataset",
+        "read_crm",
+        "read_erp",
+        "query_gold",
+        "get_lineage",
+        "search_documents",
+        "get_document",
+        "create_credit_request",
+    ]
+    for short in expected_short:
+        assert any(n == short or n.endswith(f"-{short}") for n in tool_names), f"Missing tool {short} in {tool_names}"
+    lines.append(f"[1] LiteLLM /mcp tools/list PASSED ({len(tool_names)} tools): {tool_names}")
+
+    # 2. Viewer calling read_erp -> denied BOTH directly on mcp-data AND via LiteLLM /mcp
+    st_dir, dir_resp = mcp_rpc(
+        "http://127.0.0.1:28112/mcp",
+        {"Authorization": f"Bearer {viewer_jwt}"},
+        "tools/call",
+        {"name": "read_erp", "arguments": {"account_id": "C-1001", "kind": "orders"}},
+    )
+    err_dir, msg_dir = extract_tool_json(dir_resp)
+    assert err_dir and "403" in str(msg_dir), f"Expected direct MCP 403 for viewer read_erp, got err={err_dir} {msg_dir}"
+
+    erp_tool_on_litellm = next(n for n in tool_names if n == "read_erp" or n.endswith("-read_erp"))
+    st_gw, gw_resp = mcp_rpc(
+        "http://127.0.0.1:28108/mcp",
+        {
+            "Authorization": f"Bearer {env['LITELLM_AGENT_KEY']}",
+            "x-mcp-mcp_data-authorization": f"Bearer {viewer_jwt}",
+        },
+        "tools/call",
+        {"name": erp_tool_on_litellm, "arguments": {"account_id": "C-1001", "kind": "orders"}},
+    )
+    err_gw, msg_gw = extract_tool_json(gw_resp)
+    assert err_gw and "403" in str(msg_gw), f"Expected LiteLLM /mcp 403 for viewer read_erp, got err={err_gw} {msg_gw}"
+    lines.append(f"[2] 2-layer RBAC viewer->read_erp DENIED PASSED:\n    direct={msg_dir}\n    via_litellm={msg_gw}")
+
+    # 3. Role-based Qdrant filtering in mcp-knowledge
+    _, v_doc_resp = mcp_rpc(
+        "http://127.0.0.1:28113/mcp",
+        {"Authorization": f"Bearer {viewer_jwt}"},
+        "tools/call",
+        {"name": "get_document", "arguments": {"doc_id": "DOC-CREDIT-05"}},
+    )
+    err_vd, vd_data = extract_tool_json(v_doc_resp)
+    assert not err_vd and isinstance(vd_data, dict) and vd_data.get("found") is False, f"Viewer saw analyst doc! {vd_data}"
+
+    _, a_doc_resp = mcp_rpc(
+        "http://127.0.0.1:28113/mcp",
+        {"Authorization": f"Bearer {analyst_jwt}"},
+        "tools/call",
+        {"name": "get_document", "arguments": {"doc_id": "DOC-CREDIT-05"}},
+    )
+    err_ad, ad_data = extract_tool_json(a_doc_resp)
+    assert not err_ad and isinstance(ad_data, dict) and ad_data.get("found") is True, f"Analyst could not see DOC-CREDIT-05! {ad_data}"
+    lines.append(
+        f"[3] Qdrant min_role filtering PASSED: DOC-CREDIT-05 (min_role=analyst) -> "
+        f"viewer found={vd_data.get('found')}, analyst found={ad_data.get('found')}"
+    )
+
+    # 4. create_credit_request idempotency (2 calls same key -> 1 row) + viewer denied
+    _, v_act_resp = mcp_rpc(
+        "http://127.0.0.1:28114/mcp",
+        {"Authorization": f"Bearer {viewer_jwt}"},
+        "tools/call",
+        {
+            "name": "create_credit_request",
+            "arguments": {
+                "account_id": "C-1001",
+                "requested_vnd": 100_000_000,
+                "reason": "Viewer unauthorized test",
+                "idempotency_key": f"cp4-viewer-{uuid.uuid4().hex[:12]}",
+            },
+        },
+    )
+    err_va, msg_va = extract_tool_json(v_act_resp)
+    assert err_va and "403" in str(msg_va), f"Viewer was not blocked from create_credit_request: {msg_va}"
+
+    ikey = f"cp4-idem-{uuid.uuid4().hex[:12]}"
+    act_args = {
+        "account_id": "C-1001",
+        "requested_vnd": 150_000_000,
+        "reason": "Kiểm thử idempotency CP4 cho khách hàng C-1001",
+        "idempotency_key": ikey,
+    }
+    _, r1 = mcp_rpc(
+        "http://127.0.0.1:28114/mcp",
+        {"Authorization": f"Bearer {analyst_jwt}"},
+        "tools/call",
+        {"name": "create_credit_request", "arguments": act_args},
+    )
+    _, r2 = mcp_rpc(
+        "http://127.0.0.1:28114/mcp",
+        {"Authorization": f"Bearer {analyst_jwt}"},
+        "tools/call",
+        {"name": "create_credit_request", "arguments": act_args},
+    )
+    err1, d1 = extract_tool_json(r1)
+    err2, d2 = extract_tool_json(r2)
+    assert not err1 and not err2 and isinstance(d1, dict) and isinstance(d2, dict), f"create_credit_request failed: {d1} / {d2}"
+    assert d1["created"] is True and d1["idempotent_replay"] is False
+    assert d2["created"] is False and d2["idempotent_replay"] is True
+    assert d1["request_id"] == d2["request_id"]
+    row_cnt = int(
+        subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                "vin-day28-postgres",
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                "capstone",
+                "-tAc",
+                f"SELECT COUNT(*) FROM erp.credit_requests WHERE idempotency_key='{ikey}';",
+            ],
+            text=True,
+        ).strip()
+    )
+    assert row_cnt == 1, f"Expected 1 row in erp.credit_requests, got {row_cnt}"
+    # Cleanup CP4 test row
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "vin-day28-postgres",
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            "capstone",
+            "-c",
+            f"DELETE FROM erp.credit_requests WHERE idempotency_key='{ikey}';",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    lines.append(
+        f"[4] MCP Actions idempotency & RBAC PASSED: viewer=403, call1={d1}, call2={d2}, pg_rows={row_cnt} (cleaned up)"
+    )
+
+    # 5. A2A Research Agent: public agent card, POST without token -> 401, POST with token -> completed + [DOC-...]
+    st_card, card_body = http_call("http://127.0.0.1:28111/.well-known/agent-card.json")
+    assert st_card == 200, f"Agent card failed: {st_card}"
+    card = json.loads(card_body)
+    assert card.get("name") and card.get("skills"), f"Incomplete agent card: {card}"
+
+    st_noauth, _ = http_call(
+        "http://127.0.0.1:28111/",
+        method="POST",
+        body={"jsonrpc": "2.0", "id": "1", "method": "message/send", "params": {"question": "Trần hạn mức?"}},
+    )
+    assert st_noauth == 401, f"Expected A2A 401 without token, got {st_noauth}"
+
+    st_a2a, a2a_body = http_call(
+        "http://127.0.0.1:28111/",
+        method="POST",
+        headers={"Authorization": f"Bearer {env['A2A_TOKEN']}"},
+        body={
+            "jsonrpc": "2.0",
+            "id": "cp4-1",
+            "method": "message/send",
+            "params": {
+                "message": {
+                    "role": "user",
+                    "parts": [{"kind": "text", "text": "Trần hạn mức tín dụng theo từng phân khúc khách hàng là bao nhiêu?"}],
+                }
+            },
+        },
+        timeout=60,
+    )
+    assert st_a2a == 200, f"A2A call failed: {st_a2a} {a2a_body}"
+    a2a_res = json.loads(a2a_body)["result"]
+    assert a2a_res["status"]["state"] == "completed", f"A2A task not completed: {a2a_res}"
+    ans_art = next(a for a in a2a_res["artifacts"] if a["name"] == "answer")
+    src_art = next(a for a in a2a_res["artifacts"] if a["name"] == "sources")
+    ans_text = ans_art["parts"][0]["text"]
+    sources = src_art["parts"][0]["data"]["sources"]
+    assert "DOC-" in ans_text or len(sources) > 0
+    lines.append(
+        f"[5] A2A Research Agent PASSED: card=200 (public, skill={card['skills'][0]['id']}), "
+        f"no_token={st_noauth}, with_token=completed, sources={sources}\n    answer={ans_text}"
+    )
+
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    out_file = EVIDENCE_DIR / "cp4-gateway-mcp-a2a.txt"
+    out_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[verify] CP4 PASSED! Evidence saved to {out_file}")
+
+
 def main() -> int:
     target = sys.argv[1].lower() if len(sys.argv) > 1 else "cp1"
     if target == "cp1":
@@ -620,6 +896,8 @@ def main() -> int:
         verify_cp2()
     elif target == "cp3":
         verify_cp3()
+    elif target == "cp4":
+        verify_cp4()
     else:
         print(f"Unknown checkpoint: {target}", file=sys.stderr)
         return 1
