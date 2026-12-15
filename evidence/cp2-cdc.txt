@@ -1,0 +1,17 @@
+=== CP2 DATA & CDC VERIFICATION (2026-12-15T23:14:40) ===
+
+[1] Deterministic generator check PASSED (seed=28042026):
+    counts={'accounts': 220, 'credit_requests': 320, 'documents': 46, 'orders': 2200}
+    combined_sha256=bed072c956d9cc8e4d4bb590ba0f4c5cd51db854f407af84a36586b043713731
+
+[2] Postgres capstone counts:
+accounts=220
+orders=2200
+credit_requests=320
+
+[3] Debezium connector status: {"name":"vin-postgres-cdc","connector":{"state":"RUNNING","worker_id":"172.25.0.7:8083"},"tasks":[{"id":0,"state":"RUNNING","worker_id":"172.25.0.7:8083"}],"type":"source"}
+
+[4] Kafka topics & snapshot message counts: {'vin.crm.accounts': 220, 'vin.erp.orders': 2200, 'vin.erp.credit_requests': 320}
+
+[5] Live CDC UPDATE verified: C-1001 credit_vnd 966000000 -> 965000000 (offset 220 -> 221, op=u); restored back to 966000000.
+    Sample CDC payload: {"op": "u", "after": {"id": "C-1001", "display_name": "Công ty TNHH Việt Tiến Thương mại Tổng hợp 01", "region": "Hải Phòng", "segment": "mid", "status": "active", "credit_vnd": 965000000, "updated_at": "2026-12-15T16:14:45.159067Z"}}

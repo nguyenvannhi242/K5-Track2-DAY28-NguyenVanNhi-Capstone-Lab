@@ -18,6 +18,7 @@ volumes:
   pg_data:
   minio_data:
   qdrant_data:
+  kafka_data:
 
 services:
   postgres:
@@ -181,3 +182,87 @@ services:
       timeout: 5s
       retries: 30
       start_period: 25s
+
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: vin-day28-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xmx384m -Xms256m"
+      CLUSTER_ID: "vinDay28KafkaKRaftClust"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - core-net
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+
+  connect:
+    image: quay.io/debezium/connect:3.2.0.Final
+    container_name: vin-day28-connect
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: 1
+      CONFIG_STORAGE_TOPIC: vin_connect_configs
+      OFFSET_STORAGE_TOPIC: vin_connect_offsets
+      STATUS_STORAGE_TOPIC: vin_connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      HEAP_OPTS: "-Xmx512m -Xms256m"
+    ports:
+      - "127.0.0.1:28115:8083"
+    networks:
+      - core-net
+    mem_limit: 896m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/connectors >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 25
+      start_period: 25s
+
+  register-cdc:
+    image: quay.io/debezium/connect:3.2.0.Final
+    container_name: vin-day28-register-cdc
+    restart: "no"
+    depends_on:
+      connect:
+        condition: service_healthy
+    environment:
+      CONNECT_URL: http://connect:8083
+      CDC_PASSWORD: ${CDC_PASSWORD}
+    volumes:
+      - ./infra/debezium/register-cdc.sh:/scripts/register-cdc.sh:ro
+    entrypoint: ["/bin/bash", "/scripts/register-cdc.sh"]
+    networks:
+      - core-net
+    mem_limit: 256m

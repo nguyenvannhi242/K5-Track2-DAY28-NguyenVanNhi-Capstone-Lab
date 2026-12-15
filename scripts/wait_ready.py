@@ -144,6 +144,12 @@ def main() -> int:
 
     if "vin-day28-postgres" in active:
         wait_pg()
+        # Generate deterministic data and load into Postgres idempotently if scripts exist
+        gen_script = ROOT / "data" / "generate_data.py"
+        load_script = ROOT / "data" / "load_postgres.py"
+        if gen_script.exists() and load_script.exists():
+            subprocess.run([sys.executable, str(gen_script)], check=True)
+            subprocess.run([sys.executable, str(load_script)], check=True)
     if "vin-day28-minio" in active:
         wait_http("minio", "http://127.0.0.1:28103/minio/health/live")
         ensure_minio_buckets(env)
@@ -154,6 +160,23 @@ def main() -> int:
         ensure_litellm_virtual_keys(env)
     if "vin-day28-connect" in active:
         wait_http("debezium-connect", "http://127.0.0.1:28115/connectors", timeout=180)
+        # Wait for vin-postgres-cdc connector RUNNING
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            try:
+                req = urllib.request.Request("http://127.0.0.1:28115/connectors/vin-postgres-cdc/status")
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    st = json.loads(resp.read().decode("utf-8"))
+                    if st.get("connector", {}).get("state") == "RUNNING" and any(
+                        t.get("state") == "RUNNING" for t in st.get("tasks", [])
+                    ):
+                        print("[ready] Debezium connector vin-postgres-cdc RUNNING")
+                        break
+            except Exception:
+                pass
+            time.sleep(2)
+        else:
+            raise RuntimeError("[ready] Timeout waiting for vin-postgres-cdc connector RUNNING")
     if "vin-day28-pipeline" in active:
         wait_http("pipeline", "http://127.0.0.1:28116/health", timeout=120)
     if "vin-day28-airflow" in active:
