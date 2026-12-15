@@ -1,0 +1,50 @@
+﻿=== DOCKER COMPOSE PS (2026-12-16T00:27:33) ===
+NAME                          IMAGE                                                   COMMAND                  SERVICE             CREATED         STATUS                    PORTS
+vin-day28-agent-api           vin-day28-agent-api:1.0.0                               "uvicorn app:app --h…"   agent-api           7 minutes ago   Up 56 seconds (healthy)   127.0.0.1:28101->8000/tcp
+vin-day28-airflow             apache/airflow:2.11.1-python3.11                        "/usr/bin/dumb-init …"   airflow             7 minutes ago   Up 5 minutes (healthy)    127.0.0.1:28102->8080/tcp
+vin-day28-airflow-scheduler   apache/airflow:2.11.1-python3.11                        "/usr/bin/dumb-init …"   airflow-scheduler   7 minutes ago   Up 4 minutes (healthy)    8080/tcp
+vin-day28-clickhouse          clickhouse/clickhouse-server:25.8.33.6-alpine           "/entrypoint.sh"         clickhouse          7 minutes ago   Up 7 minutes (healthy)    8123/tcp, 9000/tcp, 9009/tcp
+vin-day28-connect             quay.io/debezium/connect:3.2.0.Final                    "/docker-entrypoint.…"   connect             7 minutes ago   Up 6 minutes (healthy)    127.0.0.1:28115->8083/tcp
+vin-day28-grafana             grafana/grafana:12.1.1                                  "/run.sh"                grafana             7 minutes ago   Up 6 minutes (healthy)    127.0.0.1:28105->3000/tcp
+vin-day28-kafka               apache/kafka:3.9.1                                      "/__cacert_entrypoin…"   kafka               7 minutes ago   Up 7 minutes (healthy)    9092/tcp
+vin-day28-langfuse-web        langfuse/langfuse:3.227.1                               "dumb-init -- ./web/…"   langfuse-web        7 minutes ago   Up 6 minutes (healthy)    127.0.0.1:28109->3000/tcp
+vin-day28-langfuse-worker     langfuse/langfuse-worker:3.227.1                        "dumb-init -- ./work…"   langfuse-worker     7 minutes ago   Up 6 minutes (healthy)    3030/tcp
+vin-day28-litellm             ghcr.io/berriai/litellm:v1.111.0                        "/app/docker-entrypo…"   litellm             7 minutes ago   Up 6 minutes (healthy)    127.0.0.1:28108->4000/tcp
+vin-day28-mcp-actions         vin-day28-mcp-actions:1.0.0                             "uvicorn app:app --h…"   mcp-actions         7 minutes ago   Up 6 minutes (healthy)    127.0.0.1:28114->8000/tcp
+vin-day28-mcp-data            vin-day28-mcp-data:1.0.0                                "uvicorn app:app --h…"   mcp-data            7 minutes ago   Up 5 minutes (healthy)    127.0.0.1:28112->8000/tcp
+vin-day28-mcp-knowledge       vin-day28-mcp-knowledge:1.0.0                           "uvicorn app:app --h…"   mcp-knowledge       7 minutes ago   Up 5 minutes (healthy)    127.0.0.1:28113->8000/tcp
+vin-day28-minio               vin-day28-minio:2025-10-15                              "/bin/sh -c 'minio s…"   minio               7 minutes ago   Up 7 minutes (healthy)    127.0.0.1:28103->9000/tcp, 127.0.0.1:28104->9001/tcp
+vin-day28-pipeline            vin-day28-pipeline:1.0.0                                "uvicorn app:app --h…"   pipeline            7 minutes ago   Up 5 minutes (healthy)    127.0.0.1:28116->8000/tcp
+vin-day28-postgres            pgvector/pgvector:pg16                                  "docker-entrypoint.s…"   postgres            7 minutes ago   Up 7 minutes (healthy)    5432/tcp
+vin-day28-prometheus          prom/prometheus:v3.5.0                                  "/bin/sh -c 'printf …"   prometheus          7 minutes ago   Up 7 minutes (healthy)    127.0.0.1:28106->9090/tcp
+vin-day28-qdrant              qdrant/qdrant:v1.20.3                                   "./entrypoint.sh"        qdrant              7 minutes ago   Up 7 minutes              127.0.0.1:28107->6333/tcp
+vin-day28-redis               redis:7.2.11-alpine                                     "docker-entrypoint.s…"   redis               7 minutes ago   Up 7 minutes (healthy)    6379/tcp
+vin-day28-research-agent      vin-day28-research-agent:1.0.0                          "uvicorn app:app --h…"   research-agent      7 minutes ago   Up 5 minutes (healthy)    127.0.0.1:28111->8000/tcp
+vin-day28-sandbox-runner      vin-day28-sandbox-runner:1.0.0                          "uvicorn app:app --h…"   sandbox-runner      7 minutes ago   Up 7 minutes (healthy)    8000/tcp
+vin-day28-vllm-embedding      ghcr.io/huggingface/text-embeddings-inference:cpu-1.7   "text-embeddings-rou…"   vllm-embedding      7 minutes ago   Up 7 minutes (healthy)    
+
+=== DOCKER STATS ===
+NAME                          CPU %     MEM USAGE / LIMIT    MEM %
+vin-day28-airflow-scheduler   2.50%     472.8MiB / 768MiB    61.56%
+vin-day28-agent-api           0.16%     136MiB / 512MiB      26.57%
+vin-day28-airflow             0.10%     639.9MiB / 1GiB      62.49%
+vin-day28-mcp-data            0.15%     48.59MiB / 384MiB    12.65%
+vin-day28-research-agent      3.19%     41.76MiB / 384MiB    10.87%
+vin-day28-mcp-knowledge       0.14%     46.05MiB / 384MiB    11.99%
+vin-day28-pipeline            0.16%     150.5MiB / 1GiB      14.70%
+vin-day28-langfuse-worker     3.92%     299.7MiB / 768MiB    39.02%
+vin-day28-litellm             0.19%     655MiB / 1.5GiB      42.64%
+vin-day28-langfuse-web        0.64%     867.9MiB / 1.25GiB   67.81%
+vin-day28-connect             0.86%     408.7MiB / 896MiB    45.61%
+vin-day28-mcp-actions         2.93%     45.13MiB / 384MiB    11.75%
+vin-day28-grafana             0.15%     90.63MiB / 384MiB    23.60%
+vin-day28-redis               0.34%     8.902MiB / 192MiB    4.64%
+vin-day28-postgres            2.37%     165.8MiB / 768MiB    21.58%
+vin-day28-prometheus          0.25%     50.73MiB / 384MiB    13.21%
+vin-day28-vllm-embedding      0.57%     531.4MiB / 1.5GiB    34.60%
+vin-day28-sandbox-runner      0.35%     32.09MiB / 384MiB    8.36%
+vin-day28-qdrant              0.15%     49.5MiB / 512MiB     9.67%
+vin-day28-clickhouse          29.24%    531.9MiB / 1.25GiB   41.55%
+vin-day28-kafka               2.10%     227.4MiB / 768MiB    29.61%
+vin-day28-minio               0.14%     236.9MiB / 512MiB    46.27%
+

@@ -41,7 +41,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
       "targets": [{ "expr": "day28:agent_availability_1h * 100", "refId": "A" }],
-      "fieldConfig": { "defaults": { "unit": "percent", "decimals": 2 } }
+      "fieldConfig": { "defaults": { "unit": "percent", "decimals": 2, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 99 }] } } }
     },
     {
       "id": 5,
@@ -49,7 +49,7 @@
       "type": "stat",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
-      "targets": [{ "expr": "sum(litellm_spend_metric) or vector(0)", "refId": "A" }],
+      "targets": [{ "expr": "sum(litellm_spend_metric_total) or vector(0)", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 5 } }
     },
     {
@@ -79,8 +79,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 7, "w": 12, "x": 12, "y": 4 },
       "targets": [
-        { "expr": "sum by (model) (litellm_input_tokens_metric)", "legendFormat": "Input ({{model}})", "refId": "A" },
-        { "expr": "sum by (model) (litellm_output_tokens_metric)", "legendFormat": "Output ({{model}})", "refId": "B" }
+        { "expr": "sum by (model) (litellm_input_tokens_metric_total)", "legendFormat": "Input ({{model}})", "refId": "A" },
+        { "expr": "sum by (model) (litellm_output_tokens_metric_total)", "legendFormat": "Output ({{model}})", "refId": "B" }
       ]
     },
     {
