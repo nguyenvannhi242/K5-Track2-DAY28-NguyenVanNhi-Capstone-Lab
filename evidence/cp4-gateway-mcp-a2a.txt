@@ -1,0 +1,10 @@
+=== CP4 GATEWAY, MCP, A2A & RBAC VERIFICATION (2026-12-15T23:41:41) ===
+
+[1] LiteLLM /mcp tools/list PASSED (8 tools): ['mcp_actions-create_credit_request', 'mcp_data-describe_dataset', 'mcp_data-get_lineage', 'mcp_data-query_gold', 'mcp_data-read_crm', 'mcp_data-read_erp', 'mcp_knowledge-get_document', 'mcp_knowledge-search_documents']
+[2] 2-layer RBAC viewer->read_erp DENIED PASSED:
+    direct=Error executing tool read_erp: 403 Forbidden: role 'viewer' is not permitted to call tool 'read_erp'
+    via_litellm=Error executing tool read_erp: 403 Forbidden: role 'viewer' is not permitted to call tool 'read_erp'
+[3] Qdrant min_role filtering PASSED: DOC-CREDIT-05 (min_role=analyst) -> viewer found=False, analyst found=True
+[4] MCP Actions idempotency & RBAC PASSED: viewer=403, call1={'request_id': 'R-725191', 'account_id': 'C-1001', 'requested_vnd': 150000000, 'status': 'submitted', 'created': True, 'idempotent_replay': False}, call2={'request_id': 'R-725191', 'account_id': 'C-1001', 'requested_vnd': 150000000, 'status': 'submitted', 'created': False, 'idempotent_replay': True}, pg_rows=1 (cleaned up)
+[5] A2A Research Agent PASSED: card=200 (public, skill=policy-research), no_token=401, with_token=completed, sources=['DOC-CREDIT-02', 'DOC-CREDIT-01', 'DOC-ORDER-02', 'DOC-CREDIT-03']
+    answer=Theo [DOC-CREDIT-02], trần hạn mức tín dụng tối đa theo từng phân khúc là: SME (mã `sme`) tối đa 400.000.000 VND; Mid-market (mã `mid`) tối đa 2.000.000.000 VND; Enterprise (mã `enterprise`) tối đa 10.000.000.000 VND [DOC-CREDIT-02]. Mọi dữ liệu vượt trần phân khúc sẽ bị chặn tự động ở tầng kiểm tra hợp đồng dữ liệu và đưa vào khu vực cách ly [DOC-CREDIT-02]. Tổng hạn mức sau nâng cũng không được vượt trần phân khúc [DOC-CREDIT-01].

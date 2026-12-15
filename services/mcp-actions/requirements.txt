@@ -1,0 +1,6 @@
+mcp>=1.20.0,<2
+uvicorn==0.34.0
+starlette>=0.45.0
+pyjwt==2.10.1
+psycopg[binary]==3.2.3
+prometheus-client==0.21.1

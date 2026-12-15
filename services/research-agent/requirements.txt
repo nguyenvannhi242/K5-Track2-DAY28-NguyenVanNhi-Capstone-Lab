@@ -1,0 +1,6 @@
+a2a-sdk>=0.2.12,<1
+fastapi==0.115.6
+uvicorn==0.34.0
+httpx==0.28.1
+pyjwt==2.10.1
+prometheus-client==0.21.1

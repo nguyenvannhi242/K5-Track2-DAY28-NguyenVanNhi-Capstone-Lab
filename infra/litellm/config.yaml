@@ -36,3 +36,23 @@ general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   store_model_in_db: false
+
+mcp_servers:
+  mcp_data:
+    url: http://mcp-data:8000/mcp
+    transport: http
+    auth_type: bearer_token
+    allow_all_keys: true
+    extra_headers: ["traceparent"]
+  mcp_knowledge:
+    url: http://mcp-knowledge:8000/mcp
+    transport: http
+    auth_type: bearer_token
+    allow_all_keys: true
+    extra_headers: ["traceparent"]
+  mcp_actions:
+    url: http://mcp-actions:8000/mcp
+    transport: http
+    auth_type: bearer_token
+    allow_all_keys: true
+    extra_headers: ["traceparent"]

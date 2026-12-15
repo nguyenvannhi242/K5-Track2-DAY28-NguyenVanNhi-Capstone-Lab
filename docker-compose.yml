@@ -352,7 +352,7 @@ services:
       - ./services/airflow/dags:/opt/airflow/dags:ro
     networks:
       - core-net
-    mem_limit: 896m
+    mem_limit: 1024m
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1"]
       interval: 10s
@@ -392,3 +392,118 @@ services:
       timeout: 10s
       retries: 20
       start_period: 30s
+
+  mcp-data:
+    build:
+      context: ./services
+      dockerfile: mcp-data/Dockerfile
+    image: vin-day28-mcp-data:1.0.0
+    container_name: vin-day28-mcp-data
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      pipeline:
+        condition: service_healthy
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      APP_DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD}@postgres:5432/capstone
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+    ports:
+      - "127.0.0.1:28112:8000"
+    networks:
+      - agents-net
+      - core-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  mcp-knowledge:
+    build:
+      context: ./services
+      dockerfile: mcp-knowledge/Dockerfile
+    image: vin-day28-mcp-knowledge:1.0.0
+    container_name: vin-day28-mcp-knowledge
+    restart: unless-stopped
+    depends_on:
+      litellm:
+        condition: service_healthy
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KNOWLEDGE_KEY: ${LITELLM_KNOWLEDGE_KEY}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+    ports:
+      - "127.0.0.1:28113:8000"
+    networks:
+      - agents-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  mcp-actions:
+    build:
+      context: ./services
+      dockerfile: mcp-actions/Dockerfile
+    image: vin-day28-mcp-actions:1.0.0
+    container_name: vin-day28-mcp-actions
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      APP_DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD}@postgres:5432/capstone
+    ports:
+      - "127.0.0.1:28114:8000"
+    networks:
+      - agents-net
+      - core-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  research-agent:
+    build:
+      context: ./services
+      dockerfile: research-agent/Dockerfile
+    image: vin-day28-research-agent:1.0.0
+    container_name: vin-day28-research-agent
+    restart: unless-stopped
+    depends_on:
+      litellm:
+        condition: service_healthy
+      mcp-knowledge:
+        condition: service_healthy
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      A2A_TOKEN: ${A2A_TOKEN}
+      MCP_KNOWLEDGE_URL: http://mcp-knowledge:8000/mcp
+      LITELLM_URL: http://litellm:4000
+      LITELLM_RESEARCH_KEY: ${LITELLM_RESEARCH_KEY}
+      A2A_PUBLIC_URL: http://research-agent:8000
+    ports:
+      - "127.0.0.1:28111:8000"
+    networks:
+      - agents-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
