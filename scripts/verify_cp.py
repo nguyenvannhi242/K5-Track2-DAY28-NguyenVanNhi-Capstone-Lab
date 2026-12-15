@@ -213,10 +213,231 @@ def verify_cp1() -> None:
     print(f"[verify] CP1 PASSED! Evidence saved to {out_file}")
 
 
+def verify_cp2() -> None:
+    import tempfile
+    import time
+
+    lines: list[str] = [
+        f"=== CP2 DATA & CDC VERIFICATION ({datetime.datetime.now().isoformat(timespec='seconds')}) ===",
+        "",
+    ]
+
+    # 1. Deterministic data generation: two runs -> identical combined SHA256
+    with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+        subprocess.run([sys.executable, str(ROOT / "data" / "generate_data.py"), "--out", d1], check=True)
+        subprocess.run([sys.executable, str(ROOT / "data" / "generate_data.py"), "--out", d2], check=True)
+        m1 = json.loads((Path(d1) / "manifest.json").read_text(encoding="utf-8"))
+        m2 = json.loads((Path(d2) / "manifest.json").read_text(encoding="utf-8"))
+        assert m1["checksums"] == m2["checksums"], "Non-deterministic data generator!"
+        counts = m1["counts"]
+        assert counts["accounts"] >= 200
+        assert counts["orders"] >= 2000
+        assert counts["credit_requests"] >= 300
+        assert counts["documents"] >= 40
+        lines.append(f"[1] Deterministic generator check PASSED (seed={m1['seed']}):")
+        lines.append(f"    counts={counts}")
+        lines.append(f"    combined_sha256={m1['checksums']['combined_sha256']}")
+
+    # 2. Postgres row counts
+    pg_counts = subprocess.check_output(
+        [
+            "docker",
+            "exec",
+            "vin-day28-postgres",
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            "capstone",
+            "-tAc",
+            "SELECT 'accounts='||COUNT(*) FROM crm.accounts "
+            "UNION ALL SELECT 'orders='||COUNT(*) FROM erp.orders "
+            "UNION ALL SELECT 'credit_requests='||COUNT(*) FROM erp.credit_requests;",
+        ],
+        text=True,
+    ).strip()
+    lines.append("\n[2] Postgres capstone counts:")
+    lines.append(pg_counts)
+
+    # 3. Debezium connector RUNNING
+    st_code, st_body = http_call("http://127.0.0.1:28115/connectors/vin-postgres-cdc/status")
+    assert st_code == 200, f"Debezium status HTTP {st_code}: {st_body}"
+    st_json = json.loads(st_body)
+    assert st_json["connector"]["state"] == "RUNNING", f"Connector not RUNNING: {st_json}"
+    assert st_json["tasks"][0]["state"] == "RUNNING", f"Task not RUNNING: {st_json}"
+    lines.append(f"\n[3] Debezium connector status: {st_body.strip()}")
+
+    # 4. Kafka topics & snapshot offsets
+    expected_topics = ["vin.crm.accounts", "vin.erp.orders", "vin.erp.credit_requests"]
+    topics_out = ""
+    offsets: dict[str, int] = {}
+    for _ in range(25):
+        topics_out = subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                "vin-day28-kafka",
+                "/opt/kafka/bin/kafka-topics.sh",
+                "--bootstrap-server",
+                "localhost:9092",
+                "--list",
+            ],
+            text=True,
+        )
+        if all(t in topics_out.splitlines() for t in expected_topics):
+            for t in expected_topics:
+                off_out = subprocess.check_output(
+                    [
+                        "docker",
+                        "exec",
+                        "vin-day28-kafka",
+                        "/opt/kafka/bin/kafka-get-offsets.sh",
+                        "--bootstrap-server",
+                        "localhost:9092",
+                        "--topic",
+                        t,
+                        "--time",
+                        "-1",
+                    ],
+                    text=True,
+                ).strip()
+                offsets[t] = sum(int(ln.split(":")[-1]) for ln in off_out.splitlines() if ln.strip())
+            if (
+                offsets.get("vin.crm.accounts", 0) >= 200
+                and offsets.get("vin.erp.orders", 0) >= 2000
+                and offsets.get("vin.erp.credit_requests", 0) >= 300
+            ):
+                break
+        time.sleep(2)
+
+    assert offsets.get("vin.crm.accounts", 0) >= 200, f"Insufficient accounts CDC events: {offsets}"
+    assert offsets.get("vin.erp.orders", 0) >= 2000, f"Insufficient orders CDC events: {offsets}"
+    assert offsets.get("vin.erp.credit_requests", 0) >= 300, f"Insufficient credit_requests CDC events: {offsets}"
+    lines.append(f"\n[4] Kafka topics & snapshot message counts: {offsets}")
+
+    # 5. Live CDC test: update credit_vnd on C-1001, verify event arrives, then restore
+    before_off = offsets["vin.crm.accounts"]
+    orig_credit = int(
+        subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                "vin-day28-postgres",
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                "capstone",
+                "-tAc",
+                "SELECT credit_vnd FROM crm.accounts WHERE id='C-1001';",
+            ],
+            text=True,
+        ).strip()
+    )
+    delta = 1_000_000 if orig_credit < 400_000_000 else -1_000_000
+    new_credit = orig_credit + delta
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "vin-day28-postgres",
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            "capstone",
+            "-c",
+            f"UPDATE crm.accounts SET credit_vnd = {new_credit}, updated_at = now() WHERE id = 'C-1001';",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    # Wait up to 15s for CDC update event
+    after_off = before_off
+    for _ in range(15):
+        off_out = subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                "vin-day28-kafka",
+                "/opt/kafka/bin/kafka-get-offsets.sh",
+                "--bootstrap-server",
+                "localhost:9092",
+                "--topic",
+                "vin.crm.accounts",
+                "--time",
+                "-1",
+            ],
+            text=True,
+        ).strip()
+        after_off = sum(int(ln.split(":")[-1]) for ln in off_out.splitlines() if ln.strip())
+        if after_off > before_off:
+            break
+        time.sleep(1)
+
+    assert after_off > before_off, f"No CDC event captured after UPDATE (offset stayed {before_off})"
+    # Read the captured event
+    captured = subprocess.check_output(
+        [
+            "docker",
+            "exec",
+            "vin-day28-kafka",
+            "/opt/kafka/bin/kafka-console-consumer.sh",
+            "--bootstrap-server",
+            "localhost:9092",
+            "--topic",
+            "vin.crm.accounts",
+            "--partition",
+            "0",
+            "--offset",
+            str(before_off),
+            "--max-messages",
+            "1",
+            "--timeout-ms",
+            "10000",
+        ],
+        text=True,
+    ).strip()
+    ev = json.loads(captured.splitlines()[0])
+    assert ev.get("op") == "u" and ev.get("after", {}).get("id") == "C-1001", f"Unexpected CDC event: {ev}"
+    assert int(ev["after"]["credit_vnd"]) == new_credit
+
+    # Restore original credit_vnd
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "vin-day28-postgres",
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            "capstone",
+            "-c",
+            f"UPDATE crm.accounts SET credit_vnd = {orig_credit}, updated_at = now() WHERE id = 'C-1001';",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    lines.append(
+        f"\n[5] Live CDC UPDATE verified: C-1001 credit_vnd {orig_credit} -> {new_credit} "
+        f"(offset {before_off} -> {after_off}, op={ev['op']}); restored back to {orig_credit}."
+    )
+    lines.append(f"    Sample CDC payload: {json.dumps({'op': ev['op'], 'after': ev['after']}, ensure_ascii=False)}")
+
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    out_file = EVIDENCE_DIR / "cp2-cdc.txt"
+    out_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[verify] CP2 PASSED! Evidence saved to {out_file}")
+
+
 def main() -> int:
     target = sys.argv[1].lower() if len(sys.argv) > 1 else "cp1"
     if target == "cp1":
         verify_cp1()
+    elif target == "cp2":
+        verify_cp2()
     else:
         print(f"Unknown checkpoint: {target}", file=sys.stderr)
         return 1
