@@ -4,9 +4,14 @@
 *.env
 *.pem
 *.key
+models/
 volumes/
+data/generated/
 .work/
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
+*.log
+evidence/tmp/
 .DS_Store
