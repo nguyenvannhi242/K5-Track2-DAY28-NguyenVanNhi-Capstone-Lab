@@ -298,6 +298,12 @@ def main() -> int:
         wait_http("research-agent", "http://127.0.0.1:28111/health")
     if "vin-day28-agent-api" in active:
         wait_http("agent-api", "http://127.0.0.1:28101/health")
+    if "vin-day28-sandbox-runner" in active:
+        chk = subprocess.run(["docker", "image", "inspect", "python:3.12-slim"], capture_output=True)
+        if chk.returncode != 0:
+            print("[ready] Pulling sandbox runtime image python:3.12-slim ...")
+            subprocess.run(["docker", "pull", "python:3.12-slim"], check=True)
+        print("[ready] sandbox image python:3.12-slim OK")
     if "vin-day28-prometheus" in active:
         wait_http("prometheus", "http://127.0.0.1:28106/-/ready")
     if "vin-day28-grafana" in active:
