@@ -888,6 +888,15 @@ def verify_cp4() -> None:
     print(f"[verify] CP4 PASSED! Evidence saved to {out_file}")
 
 
+def verify_cp5() -> None:
+    out_file = EVIDENCE_DIR / "cp5-agent.txt"
+    subprocess.run(
+        [sys.executable, str(ROOT / "tests" / "run_acceptance.py"), "--no-langfuse", "--out", str(out_file)],
+        check=True,
+    )
+    print(f"[verify] CP5 PASSED! Evidence saved to {out_file}")
+
+
 def main() -> int:
     target = sys.argv[1].lower() if len(sys.argv) > 1 else "cp1"
     if target == "cp1":
@@ -898,6 +907,8 @@ def main() -> int:
         verify_cp3()
     elif target == "cp4":
         verify_cp4()
+    elif target == "cp5":
+        verify_cp5()
     else:
         print(f"Unknown checkpoint: {target}", file=sys.stderr)
         return 1

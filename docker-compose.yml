@@ -507,3 +507,77 @@ services:
       interval: 10s
       timeout: 5s
       retries: 15
+
+  sandbox-runner:
+    build:
+      context: ./services
+      dockerfile: sandbox-runner/Dockerfile
+    image: vin-day28-sandbox-runner:1.0.0
+    container_name: vin-day28-sandbox-runner
+    restart: unless-stopped
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN}
+      SANDBOX_IMAGE: python:3.12-slim
+      SANDBOX_TIMEOUT_SECONDS: "10"
+      SANDBOX_RUNTIME: auto
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - sandbox-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  agent-api:
+    build:
+      context: ./services
+      dockerfile: agent-api/Dockerfile
+    image: vin-day28-agent-api:1.0.0
+    container_name: vin-day28-agent-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+      mcp-data:
+        condition: service_healthy
+      mcp-knowledge:
+        condition: service_healthy
+      mcp-actions:
+        condition: service_healthy
+      research-agent:
+        condition: service_healthy
+      sandbox-runner:
+        condition: service_healthy
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      AGENT_DATABASE_URL: postgresql://agent_state:${AGENT_DB_PASSWORD}@postgres:5432/agent
+      LITELLM_URL: http://litellm:4000
+      LITELLM_AGENT_KEY: ${LITELLM_AGENT_KEY}
+      SANDBOX_URL: http://sandbox-runner:8000
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN}
+      A2A_URL: http://research-agent:8000
+      A2A_TOKEN: ${A2A_TOKEN}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD}
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD}
+      LANGFUSE_HOST: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY}
+    ports:
+      - "127.0.0.1:28101:8000"
+    networks:
+      - agents-net
+      - sandbox-net
+      - obs-net
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
