@@ -1060,23 +1060,25 @@ def verify_cp6() -> None:
 
 
 def main() -> int:
-    target = sys.argv[1].lower() if len(sys.argv) > 1 else "cp1"
-    if target == "cp1":
-        verify_cp1()
-    elif target == "cp2":
-        verify_cp2()
-    elif target == "cp3":
-        verify_cp3()
-    elif target == "cp4":
-        verify_cp4()
-    elif target == "cp5":
-        verify_cp5()
-    elif target == "cp6":
-        verify_cp6()
-    else:
-        print(f"Unknown checkpoint: {target}", file=sys.stderr)
-        return 1
-    return 0
+    target = sys.argv[1].lower() if len(sys.argv) > 1 else "all"
+    mapping = {
+        "cp1": verify_cp1,
+        "cp2": verify_cp2,
+        "cp3": verify_cp3,
+        "cp4": verify_cp4,
+        "cp5": verify_cp5,
+        "cp6": verify_cp6,
+    }
+    if target == "all":
+        for name, fn in mapping.items():
+            print(f"\n--- Running {name.upper()} verification ---")
+            fn()
+        return 0
+    if target in mapping:
+        mapping[target]()
+        return 0
+    print(f"Unknown checkpoint: {target} (expected cp1..cp6 or all)", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
