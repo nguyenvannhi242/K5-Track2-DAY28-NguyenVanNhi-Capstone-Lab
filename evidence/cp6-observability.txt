@@ -1,0 +1,7 @@
+=== CP6 OBSERVABILITY VERIFICATION (2026-12-16T00:17:32) ===
+
+[1] Prometheus targets PASSED (10/10 UP): ['agent-api', 'litellm', 'mcp-actions', 'mcp-data', 'mcp-knowledge', 'pipeline', 'prometheus', 'qdrant', 'research-agent', 'sandbox-runner']
+[2] Prometheus SLO rules loaded PASSED (8 rules): ['AgentAvailabilityLow', 'AgentLatencyHigh', 'PipelineErrors', 'PipelineStalled', 'ScrapeDown', 'day28:agent_availability_1h', 'day28:agent_latency_p95_5m', 'day28:pipeline_bronze_ok_15m']
+[3] Alert drill PASSED: stopped pipeline -> ScrapeDown=firing -> started pipeline -> cleared=True
+[4] Grafana dashboard PASSED: uid=vin-day28-overview, total_panels=15, panels_with_live_data=13
+[5] Langfuse tracing PASSED: trace_id=eee7f866ad694b81982ba5d524c1426c, name=agent-chat, sessionId=analyst:cp6trace-8eb6a610, observations=['CHAT', 'TOOL:read_crm'], recent_trace_names=['agent-chat', 'litellm-acompletion', 'litellm-call_mcp_tool', 'litellm-list_mcp_tools']
