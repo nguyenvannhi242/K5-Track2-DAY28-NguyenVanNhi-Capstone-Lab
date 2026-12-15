@@ -27,7 +27,7 @@ REQUIRED_FILES = [
     "tokenizer_config.json",
     "unigram.json",
     "1_Pooling/config.json",
-    "model.safetensors",
+    "onnx/model.onnx",
 ]
 
 

@@ -1,0 +1,66 @@
+=== CP1 CORE VERIFICATION (2026-12-15T23:07:38) ===
+LLM_MODEL=deepseek/deepseek-flash
+
+[1] pg_isready: /var/run/postgresql:5432 - accepting connections
+[2] Postgres wal_level, extensions, DBs, publication:
+wal_level 
+-----------
+ logical
+(1 row)
+
+                             List of installed extensions
+  Name   | Version |   Schema   |                     Description                      
+---------+---------+------------+------------------------------------------------------
+ plpgsql | 1.0     | pg_catalog | PL/pgSQL procedural language
+ vector  | 1.0.0   | public     | vector data type and ivfflat and hnsw access methods
+(2 rows)
+
+                                                        List of databases
+   Name    |    Owner    | Encoding | Locale Provider |  Collate   |   Ctype    | ICU Locale | ICU Rules |   Access privileges   
+-----------+-------------+----------+-----------------+------------+------------+------------+-----------+-----------------------
+ agent     | agent_state | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | 
+ airflow   | airflow     | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | 
+ capstone  | postgres    | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | =Tc/postgres         +
+           |             |          |                 |            |            |            |           | postgres=CTc/postgres+
+           |             |          |                 |            |            |            |           | cdc=c/postgres       +
+           |             |          |                 |            |            |            |           | ingest=c/postgres    +
+           |             |          |                 |            |            |            |           | agent_app=c/postgres
+ langfuse  | langfuse    | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | 
+ litellm   | litellm     | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | 
+ postgres  | postgres    | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | 
+ template0 | postgres    | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | =c/postgres          +
+           |             |          |                 |            |            |            |           | postgres=CTc/postgres
+ template1 | postgres    | UTF8     | libc            | en_US.utf8 | en_US.utf8 |            |           | =c/postgres          +
+           |             |          |                 |            |            |            |           | postgres=CTc/postgres
+(8 rows)
+
+      pubname      
+-------------------
+ day28_publication
+(1 row)
+
+[3] MinIO buckets:
+[2026-12-15 15:55:28 UTC]     0B artifacts/
+[2026-12-15 15:55:28 UTC]     0B lake/
+[2026-12-15 15:55:28 UTC]     0B langfuse/
+
+[4] Qdrant auth: no_key=401, with_key=200, body={"result":{"collections":[]},"status":"ok","time":0.00002973}
+
+[5] LiteLLM health=200 ("I'm alive!"), invalid_key=401
+[6] LiteLLM chat (alias=llm, agent virtual key): status=200, reply='Xin chào CP1!', usage={'completion_tokens': 83, 'prompt_tokens': 46, 'total_tokens': 129, 'completion_tokens_details': {'reasoning_tokens': 75}, 'prompt_tokens_details': {'cached_tokens': 0}, 'prompt_cache_hit_tokens': 0, 'prompt_cache_miss_tokens': 46}
+[7] LiteLLM embeddings (alias=embed): status=200, dims=384, sample[:4]=[0.023744958, 0.010966494, -0.070218764, -0.0011676373]
+[8] LiteLLM /metrics/: status=200, sample metrics (8 shown):
+    litellm_accounting_pending 0.0
+    litellm_accounting_parked 0.0
+    litellm_accounting_oldest_pending_seconds 0.0
+    litellm_accounting_batch_seconds_bucket{le="0.005"} 0.0
+    litellm_accounting_batch_seconds_bucket{le="0.01"} 0.0
+    litellm_accounting_batch_seconds_bucket{le="0.025"} 0.0
+    litellm_accounting_batch_seconds_bucket{le="0.05"} 0.0
+    litellm_accounting_batch_seconds_bucket{le="0.075"} 0.0
+[9] LiteLLM virtual key 'agent-api': max_budget=1.0, spend=6.86e-05, models=['llm', 'embed']
+    SpendLogs in DB:
+|3|0.00000000
+deepseek/deepseek-flash|2|0.00006860
+openai/embed|2|0.00000000
+[10] vllm-embedding network isolation: ['vin-day28_models'] (internal=true)
