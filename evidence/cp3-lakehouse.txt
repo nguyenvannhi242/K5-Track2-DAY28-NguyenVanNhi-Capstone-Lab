@@ -1,0 +1,9 @@
+=== CP3 LAKEHOUSE + AIRFLOW + QDRANT VERIFICATION (2026-12-15T23:23:16) ===
+
+[0] Initial Gold publication: v0, rows=220, published_at=2026-12-15T16:23:09.273356Z
+[1] Source UPDATE -> Gold publish PASSED: C-1002 credit 394000000 -> 396000000, gold_version 0 -> 1, tasks={'bronze_to_silver': 'success', 'cdc_to_bronze': 'success', 'silver_to_gold': 'success', 'contract_check': 'success', 'publish': 'success'}
+[2] Contract block + Quarantine + Recovery PASSED: C-1005 (sme) set to 950M -> tasks={'bronze_to_silver': 'success', 'cdc_to_bronze': 'success', 'contract_check': 'failed', 'silver_to_gold': 'upstream_failed', 'publish': 'upstream_failed'}, Gold stayed v2, quarantine files present; restored 289000000 -> DAG success, Gold v3
+[3] DELETE propagation PASSED: C-9999 inserted (GET /facts=200) -> deleted (GET /facts=404)
+[4] Bronze idempotent replay PASSED: rows stayed 2749 across 2 replays (changed=False)
+[5] Qdrant semantic search PASSED for 'Ai được phê duyệt hạn mức tín dụng?': top3=[('DOC-CREDIT-03', 0.6563, 'Thẩm quyền và quy trình phê duyệt hạn mức tín dụng'), ('DOC-CREDIT-01', 0.5981, 'Điều kiện nâng hạn mức tín dụng khách hàng B2B'), ('DOC-CREDIT-08', 0.598, 'Quy định điều chỉnh giảm hạn mức tín dụng định kỳ')]
+[6] OpenLineage events verified: latest_count=5, published_gold_version=5

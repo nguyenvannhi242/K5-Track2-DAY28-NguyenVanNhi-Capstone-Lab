@@ -432,12 +432,194 @@ def verify_cp2() -> None:
     print(f"[verify] CP2 PASSED! Evidence saved to {out_file}")
 
 
+def verify_cp3() -> None:
+    import base64
+    import time
+
+    env = load_env(ROOT / ".env")
+    p_hdrs = {"Authorization": f"Bearer {env['PIPELINE_TOKEN']}"}
+    q_hdrs = {"api-key": env["QDRANT_API_KEY"]}
+    af_tok = base64.b64encode(f"{env.get('AIRFLOW_ADMIN_USER', 'admin')}:{env['AIRFLOW_ADMIN_PASSWORD']}".encode()).decode()
+    af_hdrs = {"Authorization": f"Basic {af_tok}", "Content-Type": "application/json"}
+
+    def pg_exec(sql: str) -> str:
+        return subprocess.check_output(
+            ["docker", "exec", "vin-day28-postgres", "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "capstone", "-tAc", sql],
+            text=True,
+        ).strip()
+
+    def wait_no_active_runs(dag_id: str, timeout: int = 90) -> None:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            st, body = http_call(f"http://127.0.0.1:28102/api/v1/dags/{dag_id}/dagRuns?state=running&state=queued", headers=af_hdrs)
+            if st == 200 and len(json.loads(body).get("dag_runs", [])) == 0:
+                return
+            time.sleep(2)
+
+    def trigger_dag(dag_id: str, timeout: int = 120) -> tuple[str, str, dict[str, str]]:
+        wait_no_active_runs(dag_id)
+        st, body = http_call(f"http://127.0.0.1:28102/api/v1/dags/{dag_id}/dagRuns", method="POST", headers=af_hdrs, body={})
+        assert st in (200, 201), f"Trigger {dag_id} failed: {st} {body}"
+        run_id = json.loads(body)["dag_run_id"]
+        enc_id = urllib.request.quote(run_id, safe="")
+        deadline = time.time() + timeout
+        state = ""
+        while time.time() < deadline:
+            st_r, body_r = http_call(f"http://127.0.0.1:28102/api/v1/dags/{dag_id}/dagRuns/{enc_id}", headers=af_hdrs)
+            assert st_r == 200
+            state = json.loads(body_r)["state"]
+            if state in ("success", "failed"):
+                break
+            time.sleep(2)
+        assert state in ("success", "failed"), f"DAG {dag_id} timed out (state={state})"
+        st_ti, body_ti = http_call(
+            f"http://127.0.0.1:28102/api/v1/dags/{dag_id}/dagRuns/{enc_id}/taskInstances",
+            headers=af_hdrs,
+        )
+        assert st_ti == 200
+        tasks = {t["task_id"]: t["state"] for t in json.loads(body_ti).get("task_instances", [])}
+        return run_id, state, tasks
+
+    lines: list[str] = [
+        f"=== CP3 LAKEHOUSE + AIRFLOW + QDRANT VERIFICATION ({datetime.datetime.now().isoformat(timespec='seconds')}) ===",
+        "",
+    ]
+
+    # Ensure initial publication exists
+    st_pub, pub_body = http_call("http://127.0.0.1:28116/publication", headers=p_hdrs)
+    assert st_pub == 200, f"Initial /publication failed: {st_pub} {pub_body}"
+    pub0 = json.loads(pub_body)
+    v0 = int(pub0["gold_version"])
+    lines.append(f"[0] Initial Gold publication: v{v0}, rows={pub0['account_facts_rows']}, published_at={pub0['published_at']}")
+
+    # TEST 1: Update source -> Gold version increments and GET /facts/<id> reflects new value
+    orig_credit = int(pg_exec("SELECT credit_vnd FROM crm.accounts WHERE id='C-1002';"))
+    seg_c1002 = pg_exec("SELECT segment FROM crm.accounts WHERE id='C-1002';")
+    cap_c1002 = {"sme": 400_000_000, "mid": 2_000_000_000, "enterprise": 10_000_000_000}[seg_c1002]
+    updated_credit = orig_credit + 2_000_000 if (orig_credit + 2_000_000) <= cap_c1002 else orig_credit - 2_000_000
+    pg_exec(f"UPDATE crm.accounts SET credit_vnd={updated_credit}, updated_at=now() WHERE id='C-1002';")
+    time.sleep(3)
+    run1, state1, tasks1 = trigger_dag("cdc_lakehouse")
+    assert state1 == "success", f"Test 1 DAG failed: {tasks1}"
+    st_f1, f1_body = http_call("http://127.0.0.1:28116/facts/C-1002", headers=p_hdrs)
+    assert st_f1 == 200
+    f1 = json.loads(f1_body)
+    v1 = int(f1["gold_version"])
+    assert v1 > v0, f"Expected gold_version > {v0}, got {v1}"
+    assert int(f1["credit_vnd"]) == updated_credit, f"Expected credit {updated_credit}, got {f1['credit_vnd']}"
+    lines.append(
+        f"[1] Source UPDATE -> Gold publish PASSED: C-1002 credit {orig_credit} -> {updated_credit}, "
+        f"gold_version {v0} -> {v1}, tasks={tasks1}"
+    )
+
+    # Restore C-1002
+    pg_exec(f"UPDATE crm.accounts SET credit_vnd={orig_credit}, updated_at=now() WHERE id='C-1002';")
+    time.sleep(3)
+    _, st_restore, _ = trigger_dag("cdc_lakehouse")
+    assert st_restore == "success"
+    v_before_bad = int(json.loads(http_call("http://127.0.0.1:28116/publication", headers=p_hdrs)[1])["gold_version"])
+
+    # TEST 2: Exceed segment cap -> contract_check FAILED (422), silver_to_gold UPSTREAM_FAILED, Gold unchanged, quarantine exists -> fix -> recovers
+    sme_row = pg_exec("SELECT id || '|' || credit_vnd FROM crm.accounts WHERE segment='sme' LIMIT 1;")
+    sme_id, sme_orig = sme_row.split("|")
+    pg_exec(f"UPDATE crm.accounts SET credit_vnd=950000000, updated_at=now() WHERE id='{sme_id}';")
+    time.sleep(3)
+    run2_bad, state2_bad, tasks2_bad = trigger_dag("cdc_lakehouse")
+    assert state2_bad == "failed", f"Expected failed DAG on cap violation, got {state2_bad} {tasks2_bad}"
+    assert tasks2_bad.get("contract_check") == "failed", f"Expected contract_check=failed, got {tasks2_bad}"
+    assert tasks2_bad.get("silver_to_gold") == "upstream_failed", f"Expected silver_to_gold=upstream_failed, got {tasks2_bad}"
+    v_during_bad = int(json.loads(http_call("http://127.0.0.1:28116/publication", headers=p_hdrs)[1])["gold_version"])
+    assert v_during_bad == v_before_bad, f"Gold changed during contract failure! {v_before_bad} -> {v_during_bad}"
+    quar_list = subprocess.check_output(
+        ["docker", "exec", "vin-day28-minio", "mc", "ls", "local/lake/quarantine/"],
+        text=True,
+    ).strip()
+    assert quar_list, "No quarantine file written on contract violation"
+
+    # Fix back to valid credit_vnd -> recovers
+    pg_exec(f"UPDATE crm.accounts SET credit_vnd={sme_orig}, updated_at=now() WHERE id='{sme_id}';")
+    time.sleep(3)
+    run2_fix, state2_fix, tasks2_fix = trigger_dag("cdc_lakehouse")
+    assert state2_fix == "success", f"Expected recovery DAG success, got {state2_fix} {tasks2_fix}"
+    v_after_fix = int(json.loads(http_call("http://127.0.0.1:28116/publication", headers=p_hdrs)[1])["gold_version"])
+    assert v_after_fix > v_during_bad, f"Expected Gold version increment on recovery: {v_during_bad} -> {v_after_fix}"
+    lines.append(
+        f"[2] Contract block + Quarantine + Recovery PASSED: {sme_id} (sme) set to 950M -> "
+        f"tasks={tasks2_bad}, Gold stayed v{v_during_bad}, quarantine files present; "
+        f"restored {sme_orig} -> DAG success, Gold v{v_after_fix}"
+    )
+
+    # TEST 3: Delete customer -> disappears from Gold
+    pg_exec(
+        "INSERT INTO crm.accounts (id, display_name, region, segment, status, credit_vnd, updated_at) "
+        "VALUES ('C-9999', 'Công ty TNHH Thử Nghiệm Xóa', 'Hà Nội', 'sme', 'active', 100000000, now()) "
+        "ON CONFLICT (id) DO NOTHING;"
+    )
+    time.sleep(3)
+    _, st_ins, _ = trigger_dag("cdc_lakehouse")
+    assert st_ins == "success"
+    st_c9999_in, _ = http_call("http://127.0.0.1:28116/facts/C-9999", headers=p_hdrs)
+    assert st_c9999_in == 200, "Temp customer C-9999 did not appear in Gold"
+
+    pg_exec("DELETE FROM crm.accounts WHERE id='C-9999';")
+    time.sleep(3)
+    _, st_del, _ = trigger_dag("cdc_lakehouse")
+    assert st_del == "success"
+    st_c9999_out, _ = http_call("http://127.0.0.1:28116/facts/C-9999", headers=p_hdrs)
+    assert st_c9999_out == 404, f"Deleted customer C-9999 still in Gold: HTTP {st_c9999_out}"
+    lines.append(f"[3] DELETE propagation PASSED: C-9999 inserted (GET /facts=200) -> deleted (GET /facts={st_c9999_out})")
+
+    # TEST 4: Bronze replay twice -> row count unchanged
+    t_before = json.loads(http_call("http://127.0.0.1:28116/tables", headers=p_hdrs)[1])["tables"]["bronze/cdc"]["rows"]
+    r_b1 = json.loads(http_call("http://127.0.0.1:28116/steps/bronze", method="POST", headers=p_hdrs, body={"airflow_run_id": "replay-1"})[1])
+    r_b2 = json.loads(http_call("http://127.0.0.1:28116/steps/bronze", method="POST", headers=p_hdrs, body={"airflow_run_id": "replay-2"})[1])
+    t_after = json.loads(http_call("http://127.0.0.1:28116/tables", headers=p_hdrs)[1])["tables"]["bronze/cdc"]["rows"]
+    assert r_b1["changed"] is False and r_b2["changed"] is False
+    assert t_before == t_after, f"Bronze row count changed on replay: {t_before} -> {t_after}"
+    lines.append(f"[4] Bronze idempotent replay PASSED: rows stayed {t_before} across 2 replays (changed=False)")
+
+    # TEST 5: Semantic search on Qdrant `docs` -> "Ai được phê duyệt hạn mức tín dụng?"
+    st_e, e_body = http_call(
+        "http://127.0.0.1:28108/v1/embeddings",
+        method="POST",
+        headers={"Authorization": f"Bearer {env['LITELLM_KNOWLEDGE_KEY']}"},
+        body={"model": "embed", "input": ["Ai được phê duyệt hạn mức tín dụng?"]},
+    )
+    assert st_e == 200, f"Embedding query failed: {st_e} {e_body}"
+    q_vec = json.loads(e_body)["data"][0]["embedding"]
+    st_q, q_body = http_call(
+        "http://127.0.0.1:28107/collections/docs/points/search",
+        method="POST",
+        headers=q_hdrs,
+        body={"vector": q_vec, "limit": 3, "with_payload": True},
+    )
+    assert st_q == 200, f"Qdrant search failed: {st_q} {q_body}"
+    hits = json.loads(q_body)["result"]
+    hit_summary = [(h["payload"]["doc_id"], round(h["score"], 4), h["payload"]["title"]) for h in hits]
+    assert any(h["payload"]["category"] == "credit" for h in hits), f"Expected credit doc in top 3: {hit_summary}"
+    lines.append(f"[5] Qdrant semantic search PASSED for 'Ai được phê duyệt hạn mức tín dụng?': top3={hit_summary}")
+
+    # Check OpenLineage events present
+    st_lin, lin_body = http_call("http://127.0.0.1:28116/lineage/events?limit=5", headers=p_hdrs)
+    assert st_lin == 200
+    lin = json.loads(lin_body)
+    assert lin["count"] > 0
+    lines.append(f"[6] OpenLineage events verified: latest_count={lin['count']}, published_gold_version={lin['gold_version']}")
+
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    out_file = EVIDENCE_DIR / "cp3-lakehouse.txt"
+    out_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[verify] CP3 PASSED! Evidence saved to {out_file}")
+
+
 def main() -> int:
     target = sys.argv[1].lower() if len(sys.argv) > 1 else "cp1"
     if target == "cp1":
         verify_cp1()
     elif target == "cp2":
         verify_cp2()
+    elif target == "cp3":
+        verify_cp3()
     else:
         print(f"Unknown checkpoint: {target}", file=sys.stderr)
         return 1
